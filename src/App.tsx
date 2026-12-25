@@ -24,6 +24,7 @@ const INITIAL_SETTINGS: AppSettings = {
   customTerms: [],
   maskStyle: 'blur',
   maskIntensity: 10,
+  autoClearMinutes: 0,
   hotkeys: {
     enabled: true,
     redactClipboard: 'CommandOrControl+Alt+M',
@@ -33,6 +34,7 @@ const INITIAL_SETTINGS: AppSettings = {
 };
 
 export function App() {
+  const [appVersion, setAppVersion] = useState<string>('0.2.0');
   const [activeTab, setActiveTab] = useState<NavTab>('text');
   const [settings, setSettings] = useState<AppSettings>(INITIAL_SETTINGS);
   const [shortcutStatuses, setShortcutStatuses] = useState<ShortcutStatus[]>([]);
@@ -79,11 +81,13 @@ export function App() {
 
   useEffect(() => {
     void (async () => {
-      const [cfg, snap, ruleList] = await Promise.all([
+      const [ver, cfg, snap, ruleList] = await Promise.all([
+        window.maskvault.getAppVersion(),
         window.maskvault.getSettings(),
         window.maskvault.getVaultSnapshot(),
         window.maskvault.getRules(),
       ]);
+      setAppVersion(ver);
       setSettings(cfg.settings);
       setShortcutStatuses(cfg.shortcutStatuses);
       setVaultSnapshot(snap);
@@ -142,6 +146,28 @@ export function App() {
     void updateSettings({ hotkeys: { ...settings.hotkeys, enabled } });
   };
 
+  const handleUpdateHotkeyAccel = (
+    id: ShortcutStatus['id'],
+    accelerator: string
+  ) => {
+    void updateSettings({ hotkeys: { ...settings.hotkeys, [id]: accelerator } });
+  };
+
+  const handleResetHotkeys = () => {
+    void updateSettings({
+      hotkeys: {
+        ...settings.hotkeys,
+        redactClipboard: 'CommandOrControl+Alt+M',
+        restoreClipboard: 'CommandOrControl+Alt+R',
+        screenshotRedact: 'CommandOrControl+Alt+S',
+      },
+    });
+  };
+
+  const handleUpdateAutoClear = (autoClearMinutes: number) => {
+    void updateSettings({ autoClearMinutes });
+  };
+
   const handleUpdateMaskPrefs = (maskStyle: MaskStyle, maskIntensity: number) => {
     setSettings((prev) => ({ ...prev, maskStyle, maskIntensity }));
     void updateSettings({ maskStyle, maskIntensity });
@@ -157,6 +183,7 @@ export function App() {
     <div className="app-shell">
       <TitleBar
         language={settings.language}
+        appVersion={appVersion}
         vaultCount={vaultSnapshot.totalEntries}
         resolvedTheme={resolvedTheme}
         onQuickToggleTheme={handleQuickToggleTheme}
@@ -204,6 +231,10 @@ export function App() {
               onToggleRule={handleToggleRule}
               onUpdateCustomTerms={handleUpdateCustomTerms}
               onToggleHotkeys={handleToggleHotkeys}
+              onUpdateHotkeyAccel={handleUpdateHotkeyAccel}
+              onResetHotkeys={handleResetHotkeys}
+              onUpdateAutoClear={handleUpdateAutoClear}
+              onToast={showToast}
             />
           )}
         </main>

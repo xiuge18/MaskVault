@@ -4,6 +4,7 @@ import { t } from '../i18n/messages';
 
 interface TitleBarProps {
   language: AppLanguage;
+  appVersion: string;
   vaultCount: number;
   resolvedTheme: 'light' | 'dark';
   onQuickToggleTheme: () => void;
@@ -11,6 +12,7 @@ interface TitleBarProps {
 
 export function TitleBar({
   language,
+  appVersion,
   vaultCount,
   resolvedTheme,
   onQuickToggleTheme,
@@ -24,7 +26,7 @@ export function TitleBar({
           <ShieldCheck size={14} strokeWidth={2.4} />
         </div>
         <span className="brand-name">{s.appName}</span>
-        <span className="brand-version">v0.1.0</span>
+        <span className="brand-version">v{appVersion}</span>
         <span className="offline-pill">
           <span className="offline-dot" />
           {s.offlineBadge}

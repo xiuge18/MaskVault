@@ -30,7 +30,7 @@ describe('MaskVaultEngine', () => {
       'Authorization: Bearer myCustomBearerToken99',
       'password=SuperSecretPassword1!',
       'Email: alice.wang@acme-corp.com',
-      'ID: 11010119900101123X',
+      'ID: 11010519491231002X',
       'Phone: +86-13800138000',
       'Server: 10.24.8.15',
       'WinPath: C:\\Users\\alex_dev\\repo\\app.ts',
@@ -48,7 +48,7 @@ describe('MaskVaultEngine', () => {
     expect(result.redactedText).not.toContain('myCustomBearerToken99');
     expect(result.redactedText).not.toContain('SuperSecretPassword1!');
     expect(result.redactedText).not.toContain('alice.wang@acme-corp.com');
-    expect(result.redactedText).not.toContain('11010119900101123X');
+    expect(result.redactedText).not.toContain('11010519491231002X');
     expect(result.redactedText).not.toContain('13800138000');
     expect(result.redactedText).not.toContain('10.24.8.15');
     expect(result.redactedText).not.toContain('alex_dev');
@@ -143,5 +143,52 @@ describe('MaskVaultEngine', () => {
     });
     const res = engine.redact('alice@example.com 13800138000');
     expect(res.redactedText).toBe('alice@example.com <PHONE_CN_1>');
+  });
+
+  it('catches prefixed env/config secrets while preserving key names', () => {
+    const engine = new MaskVaultEngine();
+    const input = [
+      'MYSQL_PASSWORD=MyFakeDbPass99',
+      'JWT_SECRET=anotherFakeJwtSecret88',
+      'REDIS_TOKEN=redisFakeTokenValue77',
+      'GITHUB_API_KEY=ghFakeEnvKeyValue66',
+    ].join('\n');
+    const res = engine.redact(input);
+    expect(res.matchesFound).toBe(4);
+    expect(res.redactedText).toContain('MYSQL_PASSWORD=<SECRET_');
+    expect(res.redactedText).toContain('JWT_SECRET=<SECRET_');
+    expect(res.redactedText).toContain('REDIS_TOKEN=<SECRET_');
+    expect(res.redactedText).toContain('GITHUB_API_KEY=<SECRET_');
+    expect(engine.restore(res.redactedText).restoredText).toBe(input);
+  });
+
+  it('validates CN ID checksum and Luhn bank card numbers to avoid false positives', () => {
+    const engine = new MaskVaultEngine();
+    const input = [
+      'ValidID=11010519491231002X',
+      'FakeID=110101199001011234',
+      'ValidCard=4111-1111-1111-1111',
+      'InvalidCard=4111-1111-1111-1112',
+    ].join('\n');
+    const res = engine.redact(input);
+    expect(res.redactedText).toContain('ValidID=<ID_CARD_CN_1>');
+    expect(res.redactedText).toContain('FakeID=110101199001011234');
+    expect(res.redactedText).toContain('ValidCard=<BANK_CARD_1>');
+    expect(res.redactedText).toContain('InvalidCard=4111-1111-1111-1112');
+    expect(engine.restore(res.redactedText).restoredText).toBe(input);
+  });
+
+  it('redacts bot webhook URLs cleanly', () => {
+    const engine = new MaskVaultEngine();
+    const feishu = ['https://open.feishu.cn', 'open-apis/bot/v2/hook', '11111111-2222-3333-4444-555555555555'].join('/');
+    const dingtalk = 'https://oapi.dingtalk.com/robot/send?access_token=abcdef1234567890';
+    const wecom = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=12345678-aaaa-bbbb-cccc-123456789012';
+    const slack = ['https://hooks.slack.com', 'services', 'T00000000', 'B00000000', 'XXXXXXXXXXXXXXXXXXXXXXXX'].join('/');
+    const discord = ['https://discord.com', 'api/webhooks', '123456789012345678', 'fakeDiscordWebhookToken12345'].join('/');
+    const input = [feishu, dingtalk, wecom, slack, discord].join('\n');
+    const res = engine.redact(input);
+    expect(res.matchesFound).toBe(5);
+    expect(res.countsByCategory.webhook_url).toBe(5);
+    expect(engine.restore(res.redactedText).restoredText).toBe(input);
   });
 });

@@ -1,11 +1,13 @@
 export type RuleCategory =
   | 'private_key'
   | 'connection_string'
+  | 'webhook_url'
   | 'jwt'
   | 'api_key'
   | 'secret_assignment'
   | 'email'
   | 'id_card_cn'
+  | 'bank_card'
   | 'phone_cn'
   | 'ip_address'
   | 'user_path'
@@ -139,6 +141,7 @@ export interface AppSettings {
   customTerms: CustomTerm[];
   maskStyle: MaskStyle;
   maskIntensity: number; // 1..20
+  autoClearMinutes: number; // 0 = off, 15 | 30 | 60
   hotkeys: HotkeyConfig;
 }
 

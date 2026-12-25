@@ -1199,6 +1199,38 @@ body,
   color: var(--text-primary);
 }
 
+.kbd-btn {
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.kbd-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+.kbd-btn.recording {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+}
+
+.panel.drop-active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.vault-search-wrap {
+  padding: 8px 10px 0;
+  flex-shrink: 0;
+}
+
+.vault-search {
+  width: 100%;
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
 .privacy-list {
   list-style: none;
   display: grid;

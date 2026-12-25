@@ -66,6 +66,9 @@ function isValidIpv4(ip: string): boolean {
   return true;
 }
 
+const CN_ID_WEIGHTS = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
+const CN_ID_CHECK_CODES = '10X98765432';
+
 function isValidCnIdCard(id: string): boolean {
   const upper = id.toUpperCase();
   if (!/^\d{17}[\dX]$/.test(upper)) return false;
@@ -75,7 +78,39 @@ function isValidCnIdCard(id: string): boolean {
   if (year < 1900 || year > 2099) return false;
   if (month < 1 || month > 12) return false;
   if (day < 1 || day > 31) return false;
-  return true;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return false;
+  }
+  // GB 11643-1999 MOD 11-2 checksum validation to prevent false positives on random 18-digit IDs
+  let sum = 0;
+  for (let i = 0; i < 17; i++) {
+    sum += Number(upper[i]) * CN_ID_WEIGHTS[i];
+  }
+  return CN_ID_CHECK_CODES[sum % 11] === upper[17];
+}
+
+function isValidLuhnCard(raw: string): boolean {
+  const digits = raw.replace(/[\s-]/g, '');
+  if (!/^\d{16,19}$/.test(digits)) return false;
+  // Reject repeated single-digit placeholders like 0000... or 1111...
+  if (/^(\d)\1+$/.test(digits)) return false;
+  let sum = 0;
+  let shouldDouble = false;
+  for (let i = digits.length - 1; i >= 0; i--) {
+    let digit = Number(digits[i]);
+    if (shouldDouble) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
+    }
+    sum += digit;
+    shouldDouble = !shouldDouble;
+  }
+  return sum % 10 === 0;
 }
 
 function isValidUsername(name: string): boolean {
@@ -118,6 +153,23 @@ export const BUILT_IN_RULES: RedactionRule[] = [
       {
         regex:
           /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver):\/\/[^\s"'<>`,;)]+/gi,
+      },
+    ],
+  },
+  {
+    id: 'webhook_url',
+    prefix: 'WEBHOOK',
+    labelZh: 'Webhook 机器人地址',
+    labelEn: 'Webhook URL',
+    descriptionZh: '识别飞书 / 钉钉 / 企业微信 / Slack / Discord 机器人回调地址',
+    descriptionEn: 'Matches Feishu, DingTalk, WeCom, Slack, and Discord bot webhook URLs',
+    example: 'https://open.feishu.cn/open-apis/bot/v2/hook/...',
+    priority: 25,
+    enabledByDefault: true,
+    patterns: [
+      {
+        regex:
+          /https:\/\/(?:hooks\.slack\.com\/services\/[A-Za-z0-9/_-]+|discord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9._-]+|open\.feishu\.cn\/open-apis\/bot\/v2\/hook\/[A-Za-z0-9-]+|oapi\.dingtalk\.com\/robot\/send\?access_token=[A-Za-z0-9_-]+|qyapi\.weixin\.qq\.com\/cgi-bin\/webhook\/send\?key=[A-Za-z0-9-]+)/gi,
       },
     ],
   },
@@ -187,7 +239,7 @@ export const BUILT_IN_RULES: RedactionRule[] = [
       },
       {
         regex:
-          /\b(?:api[_-]?key|api[_-]?secret|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|secret[_-]?key|secret|token|password|passwd|pwd)\b["']?\s*[:=]\s*["']?([^\s"'`,;}\]]{4,})/gi,
+          /\b[A-Za-z0-9_-]*(?:api[_-]?key|api[_-]?secret|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|secret[_-]?key|secret|token|password|passwd|pwd)\b["']?\s*[:=]\s*["']?([^\s"'`,;}\]]{4,})/gi,
         captureGroup: 1,
         validate: isRealSecretValue,
       },
@@ -214,15 +266,32 @@ export const BUILT_IN_RULES: RedactionRule[] = [
     prefix: 'ID_CARD_CN',
     labelZh: '中国大陆身份证号',
     labelEn: 'China Resident ID',
-    descriptionZh: '识别 18 位中国大陆身份证号码（带日期合法性校验）',
-    descriptionEn: 'Matches 18-digit Chinese resident ID numbers with birth-date validation',
-    example: '11010119900101123X',
+    descriptionZh: '识别 18 位中国大陆身份证号码（GB 11643-1999 日期与校验位双重验证）',
+    descriptionEn: 'Matches 18-digit Chinese resident ID numbers with GB 11643-1999 checksum validation',
+    example: '11010519491231002X',
     priority: 70,
     enabledByDefault: true,
     patterns: [
       {
         regex: /(?<!\d)\d{17}[\dXx](?!\d)/g,
         validate: isValidCnIdCard,
+      },
+    ],
+  },
+  {
+    id: 'bank_card',
+    prefix: 'BANK_CARD',
+    labelZh: '银行卡 / 信用卡号',
+    labelEn: 'Bank / Credit Card',
+    descriptionZh: '识别 16–19 位银行卡号（严格通过 Luhn 校验避免误伤普通订单号）',
+    descriptionEn: 'Matches 16–19 digit bank/credit card numbers verified with the Luhn checksum',
+    example: '4111-1111-1111-1111',
+    priority: 75,
+    enabledByDefault: true,
+    patterns: [
+      {
+        regex: /(?<!\d)\d{4}(?:[ -]\d{4}){3}(?:[ -]?\d{1,3})?(?!\d)|(?<!\d)\d{16,19}(?!\d)/g,
+        validate: isValidLuhnCard,
       },
     ],
   },

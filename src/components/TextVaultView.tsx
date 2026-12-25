@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  ArrowLeftRight,
   ClipboardPaste,
   Copy,
   Eye,
@@ -48,11 +49,43 @@ export function TextVaultView({
   const [lastRestore, setLastRestore] = useState<RestoreResult | null>(null);
   const [revealed, setRevealed] = useState<Set<string>>(new Set());
   const [focusedPlaceholder, setFocusedPlaceholder] = useState<string | null>(null);
+  const [vaultQuery, setVaultQuery] = useState('');
+  const [fileDragOver, setFileDragOver] = useState(false);
 
   const entryMap = useMemo(() => {
     const map = new Map(vaultSnapshot.entries.map((e) => [e.placeholder, e]));
     return map;
   }, [vaultSnapshot.entries]);
+
+  const filteredEntries = useMemo(() => {
+    const q = vaultQuery.trim().toLowerCase();
+    if (!q) return vaultSnapshot.entries;
+    return vaultSnapshot.entries.filter(
+      (e) =>
+        e.placeholder.toLowerCase().includes(q) ||
+        e.original.toLowerCase().includes(q) ||
+        e.category.toLowerCase().includes(q)
+    );
+  }, [vaultSnapshot.entries, vaultQuery]);
+
+  const handleFileDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setFileDragOver(false);
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      onToast({ type: 'warning', message: s.fileTooLarge });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setInputText(reader.result);
+        onToast({ type: 'info', message: s.fileLoaded(file.name) });
+      }
+    };
+    reader.readAsText(file, 'utf-8');
+  };
 
   const handlePaste = async () => {
     const text = await window.maskvault.readClipboardText();
@@ -225,6 +258,17 @@ export function TextVaultView({
             <Copy size={14} />
             <span>{s.btnCopy}</span>
           </button>
+          <button
+            className="btn"
+            disabled={!outputText}
+            onClick={() => {
+              setInputText(outputText);
+              setOutputText('');
+            }}
+          >
+            <ArrowLeftRight size={14} />
+            <span>{s.btnUseAsInput}</span>
+          </button>
         </div>
 
         <div className="toolbar-group">
@@ -247,7 +291,15 @@ export function TextVaultView({
       </div>
 
       <div className="text-workspace">
-        <section className="panel">
+        <section
+          className={`panel ${fileDragOver ? 'drop-active' : ''}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setFileDragOver(true);
+          }}
+          onDragLeave={() => setFileDragOver(false)}
+          onDrop={handleFileDrop}
+        >
           <div className="panel-header">
             <span>{s.inputLabel}</span>
             <span className="pill">{inputText.length} chars</span>
@@ -258,6 +310,12 @@ export function TextVaultView({
             placeholder={s.inputPlaceholder}
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                e.preventDefault();
+                void handleRedact();
+              }
+            }}
           />
         </section>
 
@@ -304,6 +362,17 @@ export function TextVaultView({
               <Flame size={13} />
             </button>
           </div>
+          {vaultSnapshot.entries.length >= 4 && (
+            <div className="vault-search-wrap">
+              <input
+                type="text"
+                className="text-input vault-search"
+                placeholder={s.vaultSearchPlaceholder}
+                value={vaultQuery}
+                onChange={(e) => setVaultQuery(e.target.value)}
+              />
+            </div>
+          )}
           <div className="vault-list">
             {vaultSnapshot.entries.length === 0 ? (
               <div className="vault-empty">
@@ -311,7 +380,7 @@ export function TextVaultView({
                 <p className="vault-ram-note">{s.vaultRamNote}</p>
               </div>
             ) : (
-              vaultSnapshot.entries.map((entry) => {
+              filteredEntries.map((entry) => {
                 const color = getCategoryColor(entry.category, resolvedTheme);
                 const isRevealed = revealed.has(entry.placeholder);
                 return (

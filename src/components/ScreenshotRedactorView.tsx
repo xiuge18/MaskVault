@@ -7,7 +7,9 @@ import {
   FolderOpen,
   MousePointerClick,
   ScanSearch,
+  Scissors,
   Square,
+  Trash2,
   Undo2,
   UploadCloud,
 } from 'lucide-react';
@@ -69,7 +71,7 @@ function applyMaskToCanvas(
       ctx.imageSmoothingEnabled = true;
     }
   } else {
-    // True Gaussian blur via offscreen padded canvas clip to avoid transparent edge bleed
+    // True two-pass Gaussian blur using two offscreen canvases to avoid self-draw bleed
     const blurPx = Math.max(3, intensity * 1.35);
     const pad = Math.ceil(blurPx * 2);
     const sx = Math.max(0, rx - pad);
@@ -77,18 +79,22 @@ function applyMaskToCanvas(
     const sw = Math.min(sourceImg.naturalWidth - sx, rw + pad * 2);
     const sh = Math.min(sourceImg.naturalHeight - sy, rh + pad * 2);
 
-    const tmp = document.createElement('canvas');
-    tmp.width = sw;
-    tmp.height = sh;
-    const tctx = tmp.getContext('2d');
-    if (tctx) {
-      tctx.filter = `blur(${blurPx}px)`;
-      tctx.drawImage(sourceImg, sx, sy, sw, sh, 0, 0, sw, sh);
-      tctx.filter = 'none';
-      // Draw twice for solid unreadability on crisp text
-      ctx.drawImage(tmp, rx - sx, ry - sy, rw, rh, rx, ry, rw, rh);
-      tctx.drawImage(tmp, 0, 0);
-      ctx.drawImage(tmp, rx - sx, ry - sy, rw, rh, rx, ry, rw, rh);
+    const pass1 = document.createElement('canvas');
+    pass1.width = sw;
+    pass1.height = sh;
+    const p1 = pass1.getContext('2d');
+    const pass2 = document.createElement('canvas');
+    pass2.width = sw;
+    pass2.height = sh;
+    const p2 = pass2.getContext('2d');
+    if (p1 && p2) {
+      p1.filter = `blur(${blurPx}px)`;
+      p1.drawImage(sourceImg, sx, sy, sw, sh, 0, 0, sw, sh);
+      p1.filter = 'none';
+      p2.filter = `blur(${Math.round(blurPx * 0.7)}px)`;
+      p2.drawImage(pass1, 0, 0);
+      p2.filter = 'none';
+      ctx.drawImage(pass2, rx - sx, ry - sy, rw, rh, rx, ry, rw, rh);
     }
   }
   ctx.restore();
@@ -334,6 +340,27 @@ export function ScreenshotRedactorView({
     loadNewImage(res.dataUrl);
   };
 
+  const handleSnipScreen = async () => {
+    const res = await window.maskvault.triggerScreenSnip();
+    onToast({
+      type: res.started ? 'info' : 'warning',
+      message: res.started ? s.snipStarted : s.snipFailed,
+    });
+  };
+
+  const handleClearImage = () => {
+    setImageDataUrl(null);
+    imgRef.current = null;
+    setRegions([]);
+    setOcrInfo(null);
+    setHoveredId(null);
+    setDrawBox(null);
+  };
+
+  const handleDeleteRegion = (id: string) => {
+    setRegions((prev) => prev.filter((r) => r.id !== id));
+  };
+
   const handleOpenFile = async () => {
     const res = await window.maskvault.openImageFile();
     if (res?.dataUrl) loadNewImage(res.dataUrl);
@@ -397,7 +424,11 @@ export function ScreenshotRedactorView({
 
       <div className="toolbar">
         <div className="toolbar-group">
-          <button className="btn btn-primary" onClick={() => void handleFromClipboard()}>
+          <button className="btn btn-primary" onClick={() => void handleSnipScreen()}>
+            <Scissors size={14} />
+            <span>{s.btnSnipScreen}</span>
+          </button>
+          <button className="btn" onClick={() => void handleFromClipboard()}>
             <Clipboard size={14} />
             <span>{s.btnFromClipboard}</span>
           </button>
@@ -413,6 +444,11 @@ export function ScreenshotRedactorView({
             <ScanSearch size={14} />
             <span>{s.btnRescan}</span>
           </button>
+          {imageDataUrl && (
+            <button className="btn btn-sm" onClick={handleClearImage}>
+              {s.btnClearImage}
+            </button>
+          )}
         </div>
 
         <div className="toolbar-group">
@@ -579,6 +615,19 @@ export function ScreenshotRedactorView({
                       </div>
                       <div className="region-text">{region.matchedText}</div>
                     </div>
+                    {region.manual && (
+                      <button
+                        type="button"
+                        className="btn btn-icon btn-danger"
+                        title="Delete"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteRegion(region.id);
+                        }}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
                     <CheckSquare size={16} className="region-check" />
                   </div>
                 );

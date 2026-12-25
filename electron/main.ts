@@ -9,8 +9,10 @@ import {
   nativeImage,
   nativeTheme,
   Notification,
+  shell,
   Tray,
 } from 'electron';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { matchOcrRegions } from '../src/core/ocrMatcher';
@@ -27,6 +29,8 @@ import { analyzeImageDataUrl } from './ocr';
 import { loadSettings, saveSettings } from './settings';
 
 const isSmokeTest = process.env.MASKVAULT_SMOKE_TEST === '1';
+const captureDir = process.env.MASKVAULT_CAPTURE_DIR || '';
+const isHeadlessMode = isSmokeTest || Boolean(captureDir);
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -34,6 +38,47 @@ let isQuitting = false;
 let settings: AppSettings;
 let vault: MaskVaultEngine;
 let shortcutStatuses: ShortcutStatus[] = [];
+let autoClearTimer: NodeJS.Timeout | null = null;
+let snipPollTimer: NodeJS.Timeout | null = null;
+
+function stopSnipPoll(): void {
+  if (snipPollTimer) {
+    clearInterval(snipPollTimer);
+    snipPollTimer = null;
+  }
+}
+
+function clearAutoClearTimer(): void {
+  if (autoClearTimer) {
+    clearTimeout(autoClearTimer);
+    autoClearTimer = null;
+  }
+}
+
+function touchVaultActivity(): void {
+  clearAutoClearTimer();
+  const mins = settings?.autoClearMinutes ?? 0;
+  if (!mins || mins <= 0 || !vault || vault.getSnapshot().totalEntries === 0) return;
+  autoClearTimer = setTimeout(() => {
+    autoClearTimer = null;
+    if (vault.getSnapshot().totalEntries === 0) return;
+    vault.clear();
+    emitVaultUpdated();
+    notifyToast({
+      type: 'info',
+      message:
+        settings.language === 'zh'
+          ? `空闲已超过 ${mins} 分钟，已自动销毁内存中的脱敏映射`
+          : `Vault auto-cleared after ${mins} min of inactivity`,
+    });
+  }, mins * 60 * 1000);
+}
+
+function hashClipboardImage(): string {
+  const img = clipboard.readImage();
+  if (img.isEmpty()) return '';
+  return crypto.createHash('sha1').update(img.toPNG()).digest('hex');
+}
 
 function resolveResourcePath(...segments: string[]): string {
   if (app.isPackaged) {
@@ -118,6 +163,7 @@ function handleRedactClipboard(): void {
     return;
   }
   clipboard.writeText(result.redactedText);
+  touchVaultActivity();
   emitVaultUpdated();
   notifyToast(
     {
@@ -158,6 +204,7 @@ function handleRestoreClipboard(): void {
     return;
   }
   clipboard.writeText(result.restoredText);
+  touchVaultActivity();
   notifyToast(
     {
       type: 'success',
@@ -252,6 +299,7 @@ function updateTrayMenu(): void {
     {
       label: zh ? '销毁会话映射表' : 'Destroy Session Vault',
       click: () => {
+        clearAutoClearTimer();
         vault.clear();
         emitVaultUpdated();
         notifyToast({
@@ -296,7 +344,7 @@ function createMainWindow(): void {
     height: 780,
     minWidth: 960,
     minHeight: 640,
-    show: !isSmokeTest,
+    show: !isHeadlessMode,
     frame: false,
     backgroundColor: getWindowBgColor(settings.theme),
     icon: getIconPath(),
@@ -312,7 +360,7 @@ function createMainWindow(): void {
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
   mainWindow.on('close', (event) => {
-    if (!isQuitting && !isSmokeTest && tray) {
+    if (!isQuitting && !isHeadlessMode && tray) {
       event.preventDefault();
       mainWindow?.hide();
     }
@@ -325,7 +373,65 @@ function createMainWindow(): void {
     void mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   }
 
-  if (isSmokeTest) {
+  if (captureDir) {
+    const timer = setTimeout(() => {
+      console.error('[CAPTURE_FAIL] Timeout waiting for screenshot capture');
+      app.exit(1);
+    }, 25000);
+
+    mainWindow.webContents.once('did-finish-load', async () => {
+      try {
+        fs.mkdirSync(captureDir, { recursive: true });
+        await new Promise((r) => setTimeout(r, 900));
+
+        // Load demo sample and redact it so screenshots showcase real highlighted tokens + RAM vault
+        await mainWindow!.webContents.executeJavaScript(`(() => {
+          const btns = Array.from(document.querySelectorAll('button'));
+          const demoBtn = btns.find((b) => /载入示例|Load Demo/.test(b.textContent || ''));
+          if (demoBtn) demoBtn.click();
+        })()`);
+        await new Promise((r) => setTimeout(r, 300));
+        await mainWindow!.webContents.executeJavaScript(`(() => {
+          const btns = Array.from(document.querySelectorAll('button'));
+          const redactBtn = btns.find((b) => /一键脱敏|Redact/.test(b.textContent || ''));
+          if (redactBtn) redactBtn.click();
+        })()`);
+
+        // Wait until highlighted tokens are actually rendered AND CSS transitions finish
+        await mainWindow!.webContents.executeJavaScript(`new Promise((resolve) => {
+          const start = Date.now();
+          const check = () => {
+            if (document.querySelectorAll('.token-pill').length >= 6 || Date.now() - start > 6000) {
+              setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 600))), 200);
+            } else {
+              setTimeout(check, 100);
+            }
+          };
+          check();
+        })`);
+
+        // Wait for transient toast to auto-dismiss so screenshots look spotless
+        await mainWindow!.webContents.executeJavaScript(`(() => {
+          const toast = document.querySelector('.toast');
+          if (toast) toast.remove();
+        })()`);
+        await mainWindow!.webContents.executeJavaScript(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 300))))`);
+
+        const targetFile = process.env.MASKVAULT_CAPTURE_FILE || 'light-text-vault.png';
+        const img = await mainWindow!.webContents.capturePage();
+        fs.writeFileSync(path.join(captureDir, targetFile), img.toPNG());
+
+        clearTimeout(timer);
+        console.log(`[CAPTURE_OK] file=${targetFile}`);
+        isQuitting = true;
+        app.exit(0);
+      } catch (err) {
+        clearTimeout(timer);
+        console.error('[CAPTURE_FAIL]', err);
+        app.exit(1);
+      }
+    });
+  } else if (isSmokeTest) {
     const timer = setTimeout(() => {
       console.error('[SMOKE_FAIL] Timeout waiting for renderer mount');
       app.exit(1);
@@ -375,14 +481,18 @@ function createMainWindow(): void {
 }
 
 function registerIpcHandlers(): void {
+  ipcMain.handle('app:getVersion', () => app.getVersion());
+
   // Vault operations
   ipcMain.handle('vault:redact', (_e, text: string) => {
     const res = vault.redact(String(text ?? ''));
+    touchVaultActivity();
     emitVaultUpdated();
     return res;
   });
 
   ipcMain.handle('vault:restore', (_e, text: string) => {
+    touchVaultActivity();
     return vault.restore(String(text ?? ''));
   });
 
@@ -392,11 +502,15 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('vault:removeEntry', (_e, placeholder: string) => {
     const removed = vault.removePlaceholder(String(placeholder ?? ''));
-    if (removed) emitVaultUpdated();
+    if (removed) {
+      if (vault.getSnapshot().totalEntries === 0) clearAutoClearTimer();
+      emitVaultUpdated();
+    }
     return vault.getSnapshot();
   });
 
   ipcMain.handle('vault:clear', () => {
+    clearAutoClearTimer();
     vault.clear();
     emitVaultUpdated();
     return vault.getSnapshot();
@@ -434,6 +548,12 @@ function registerIpcHandlers(): void {
     if (typeof patch.maskIntensity === 'number') {
       settings.maskIntensity = Math.max(1, Math.min(20, Math.round(patch.maskIntensity)));
     }
+    if (typeof patch.autoClearMinutes === 'number') {
+      settings.autoClearMinutes = [0, 15, 30, 60].includes(patch.autoClearMinutes)
+        ? patch.autoClearMinutes
+        : 0;
+      touchVaultActivity();
+    }
     if (patch.hotkeys && typeof patch.hotkeys === 'object') {
       settings.hotkeys = { ...settings.hotkeys, ...patch.hotkeys };
       registerHotkeys();
@@ -464,6 +584,37 @@ function registerIpcHandlers(): void {
     if (img.isEmpty()) return false;
     clipboard.writeImage(img);
     return true;
+  });
+
+  // Launch Windows Snipping Tool (ms-screenclip:) and wait for a new clipboard image
+  ipcMain.handle('screenshot:triggerSnip', async () => {
+    stopSnipPoll();
+    const initialHash = hashClipboardImage();
+    const startedAt = Date.now();
+    try {
+      await shell.openExternal('ms-screenclip:');
+    } catch {
+      return { started: false };
+    }
+    mainWindow?.minimize();
+
+    snipPollTimer = setInterval(() => {
+      if (Date.now() - startedAt > 35000) {
+        stopSnipPoll();
+        return;
+      }
+      const img = clipboard.readImage();
+      if (img.isEmpty()) return;
+      const currentHash = crypto.createHash('sha1').update(img.toPNG()).digest('hex');
+      if (currentHash && currentHash !== initialHash) {
+        stopSnipPoll();
+        const dataUrl = img.toDataURL();
+        showAndFocusWindow('screenshot');
+        emitToRenderer('screenshot:incoming', dataUrl);
+      }
+    }, 400);
+
+    return { started: true };
   });
 
   // Native Windows WinRT OCR + Sensitive Region matching
@@ -543,7 +694,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('window:isMaximized', () => mainWindow?.isMaximized() ?? false);
 }
 
-const gotLock = isSmokeTest ? true : app.requestSingleInstanceLock();
+const gotLock = isHeadlessMode ? true : app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
@@ -562,20 +713,22 @@ if (!gotLock) {
 
     registerIpcHandlers();
     createMainWindow();
-    if (!isSmokeTest) {
+    if (!isHeadlessMode) {
       createTray();
       registerHotkeys();
     }
   });
 
   app.on('will-quit', () => {
+    stopSnipPoll();
+    clearAutoClearTimer();
     globalShortcut.unregisterAll();
     if (vault) vault.clear();
   });
 
   app.on('window-all-closed', () => {
-    if (isSmokeTest || isQuitting || process.platform !== 'darwin') {
-      if (isSmokeTest || !tray) {
+    if (isHeadlessMode || isQuitting || process.platform !== 'darwin') {
+      if (isHeadlessMode || !tray) {
         app.quit();
       }
     }

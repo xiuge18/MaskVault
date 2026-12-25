@@ -200,7 +200,7 @@ export function matchOcrRegions(
         // Skip noisy single-word matches in the no-space fallback unless it's a high-signal pattern
         if (
           view.tightOnly &&
-          !['api_key', 'jwt', 'email', 'phone_cn', 'id_card_cn', 'connection_string', 'custom', 'user_path', 'ip_address'].includes(
+          !['api_key', 'jwt', 'webhook_url', 'email', 'phone_cn', 'id_card_cn', 'bank_card', 'connection_string', 'custom', 'user_path', 'ip_address'].includes(
             m.category
           )
         ) {

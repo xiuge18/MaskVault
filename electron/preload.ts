@@ -34,6 +34,7 @@ export interface OcrAnalyzeResult {
 }
 
 export interface MaskVaultApi {
+  getAppVersion(): Promise<string>;
   redact(text: string): Promise<RedactionResult>;
   restore(text: string): Promise<RestoreResult>;
   getVaultSnapshot(): Promise<VaultSnapshot>;
@@ -48,6 +49,7 @@ export interface MaskVaultApi {
   writeClipboardText(text: string): Promise<boolean>;
   readClipboardImage(): Promise<{ dataUrl: string; width: number; height: number } | null>;
   writeClipboardImage(dataUrl: string): Promise<boolean>;
+  triggerScreenSnip(): Promise<{ started: boolean }>;
   analyzeScreenshot(dataUrl: string): Promise<OcrAnalyzeResult>;
   openImageFile(): Promise<{ name: string; dataUrl: string } | null>;
   saveImageFile(dataUrl: string): Promise<{ saved: boolean; path?: string; error?: string }>;
@@ -62,6 +64,7 @@ export interface MaskVaultApi {
 }
 
 const api: MaskVaultApi = {
+  getAppVersion: () => ipcRenderer.invoke('app:getVersion'),
   redact: (text) => ipcRenderer.invoke('vault:redact', text),
   restore: (text) => ipcRenderer.invoke('vault:restore', text),
   getVaultSnapshot: () => ipcRenderer.invoke('vault:getSnapshot'),
@@ -74,6 +77,7 @@ const api: MaskVaultApi = {
   writeClipboardText: (text) => ipcRenderer.invoke('clipboard:writeText', text),
   readClipboardImage: () => ipcRenderer.invoke('clipboard:readImage'),
   writeClipboardImage: (dataUrl) => ipcRenderer.invoke('clipboard:writeImage', dataUrl),
+  triggerScreenSnip: () => ipcRenderer.invoke('screenshot:triggerSnip'),
   analyzeScreenshot: (dataUrl) => ipcRenderer.invoke('ocr:analyze', dataUrl),
   openImageFile: () => ipcRenderer.invoke('file:openImage'),
   saveImageFile: (dataUrl) => ipcRenderer.invoke('file:saveImage', dataUrl),

@@ -9,6 +9,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   customTerms: [],
   maskStyle: 'blur',
   maskIntensity: 10,
+  autoClearMinutes: 0,
   hotkeys: {
     enabled: true,
     redactClipboard: 'CommandOrControl+Alt+M',
@@ -16,6 +17,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     screenshotRedact: 'CommandOrControl+Alt+S',
   },
 };
+
+const VALID_AUTO_CLEAR = new Set([0, 15, 30, 60]);
 
 export function loadSettings(userDataPath: string): AppSettings {
   const filePath = path.join(userDataPath, 'settings.json');
@@ -42,6 +45,11 @@ export function loadSettings(userDataPath: string): AppSettings {
         typeof parsed.maskIntensity === 'number'
           ? Math.max(1, Math.min(20, Math.round(parsed.maskIntensity)))
           : 10,
+      autoClearMinutes:
+        typeof parsed.autoClearMinutes === 'number' &&
+        VALID_AUTO_CLEAR.has(parsed.autoClearMinutes)
+          ? parsed.autoClearMinutes
+          : 0,
       hotkeys: {
         enabled: parsed.hotkeys?.enabled !== false,
         redactClipboard:

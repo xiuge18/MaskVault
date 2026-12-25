@@ -1,7 +1,7 @@
-import { useState } from 'react';
-import { CheckCircle2, Keyboard, Plus, ShieldCheck, Tag, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { CheckCircle2, Keyboard, Plus, RotateCcw, ShieldCheck, Tag, Trash2 } from 'lucide-react';
 import type { RuleDescriptor } from '../../electron/preload';
-import type { AppLanguage, AppSettings, CustomTerm, ShortcutStatus } from '../core/types';
+import type { AppLanguage, AppSettings, CustomTerm, ShortcutStatus, ToastPayload } from '../core/types';
 import { getCategoryColor, t } from '../i18n/messages';
 
 interface RulesSettingsViewProps {
@@ -13,6 +13,24 @@ interface RulesSettingsViewProps {
   onToggleRule: (ruleId: string, enabled: boolean) => void;
   onUpdateCustomTerms: (terms: CustomTerm[]) => void;
   onToggleHotkeys: (enabled: boolean) => void;
+  onUpdateHotkeyAccel: (id: ShortcutStatus['id'], accelerator: string) => void;
+  onResetHotkeys: () => void;
+  onUpdateAutoClear: (minutes: number) => void;
+  onToast: (toast: ToastPayload) => void;
+}
+
+function eventToAccelerator(e: KeyboardEvent): string | null {
+  const key = e.key;
+  if (['Control', 'Alt', 'Shift', 'Meta'].includes(key)) return null;
+  const mods: string[] = [];
+  if (e.ctrlKey || e.metaKey) mods.push('CommandOrControl');
+  if (e.altKey) mods.push('Alt');
+  if (e.shiftKey) mods.push('Shift');
+  if (mods.length === 0) return 'NO_MOD';
+
+  let normKey = key.length === 1 ? key.toUpperCase() : key;
+  if (key === ' ') normKey = 'Space';
+  return `${mods.join('+')}+${normKey}`;
 }
 
 function formatAccel(accel: string): string {
@@ -30,11 +48,38 @@ export function RulesSettingsView({
   onToggleRule,
   onUpdateCustomTerms,
   onToggleHotkeys,
+  onUpdateHotkeyAccel,
+  onResetHotkeys,
+  onUpdateAutoClear,
+  onToast,
 }: RulesSettingsViewProps) {
   const s = t(language);
   const [termInput, setTermInput] = useState('');
   const [prefixInput, setPrefixInput] = useState('CUSTOM');
   const [caseSensitive, setCaseSensitive] = useState(false);
+  const [recordingId, setRecordingId] = useState<ShortcutStatus['id'] | null>(null);
+
+  useEffect(() => {
+    if (!recordingId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        setRecordingId(null);
+        return;
+      }
+      const accel = eventToAccelerator(e);
+      if (!accel) return;
+      if (accel === 'NO_MOD') {
+        onToast({ type: 'warning', message: s.hotkeyNeedModifier });
+        return;
+      }
+      onUpdateHotkeyAccel(recordingId, accel);
+      setRecordingId(null);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [recordingId, onUpdateHotkeyAccel, onToast, s.hotkeyNeedModifier]);
 
   const handleAddTerm = (e: React.FormEvent) => {
     e.preventDefault();
@@ -92,31 +137,66 @@ export function RulesSettingsView({
               <Keyboard size={16} style={{ color: 'var(--sky)' }} />
               <span>{s.hotkeysTitle}</span>
             </h2>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-              <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                {s.hotkeysEnable}
-              </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <button
                 type="button"
-                className={`switch ${settings.hotkeys.enabled ? 'on' : ''}`}
-                onClick={() => onToggleHotkeys(!settings.hotkeys.enabled)}
-              />
-            </label>
+                className="btn btn-sm"
+                onClick={onResetHotkeys}
+              >
+                <RotateCcw size={12} />
+                <span>{s.hotkeyReset}</span>
+              </button>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                  {s.hotkeysEnable}
+                </span>
+                <button
+                  type="button"
+                  className={`switch ${settings.hotkeys.enabled ? 'on' : ''}`}
+                  onClick={() => onToggleHotkeys(!settings.hotkeys.enabled)}
+                />
+              </label>
+            </div>
           </div>
           <div>
-            {shortcutStatuses.map((sc) => (
-              <div key={sc.id} className="hotkey-row">
-                <div>
-                  <div style={{ fontWeight: 500 }}>{shortcutLabels[sc.id]}</div>
+            {shortcutStatuses.map((sc) => {
+              const isRecording = recordingId === sc.id;
+              return (
+                <div key={sc.id} className="hotkey-row">
+                  <div>
+                    <div style={{ fontWeight: 500 }}>{shortcutLabels[sc.id]}</div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <button
+                      type="button"
+                      className={`kbd kbd-btn ${isRecording ? 'recording' : ''}`}
+                      title={s.hotkeyClickToEdit}
+                      onClick={() => setRecordingId(isRecording ? null : sc.id)}
+                    >
+                      {isRecording ? s.hotkeyRecording : formatAccel(sc.accelerator)}
+                    </button>
+                    <span className={`pill ${sc.registered ? 'pill-emerald' : 'pill-amber'}`}>
+                      {sc.registered ? s.hotkeyOk : s.hotkeyFail}
+                    </span>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <span className="kbd">{formatAccel(sc.accelerator)}</span>
-                  <span className={`pill ${sc.registered ? 'pill-emerald' : 'pill-amber'}`}>
-                    {sc.registered ? s.hotkeyOk : s.hotkeyFail}
-                  </span>
-                </div>
+              );
+            })}
+            <div className="hotkey-row" style={{ marginTop: 4 }}>
+              <div style={{ fontWeight: 500 }}>{s.autoClearLabel}</div>
+              <div className="segmented">
+                {[0, 15, 30, 60].map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className={`seg-btn ${settings.autoClearMinutes === m ? 'active' : ''}`}
+                    onClick={() => onUpdateAutoClear(m)}
+                  >
+                    {m === 0 ? s.autoClearOff : s.autoClearMin(m)}
+                  </button>
+                ))}
               </div>
-            ))}
+            </div>
           </div>
         </section>
 
