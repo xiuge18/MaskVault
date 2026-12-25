@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-electron/
+release/
+*.log
+*.bak*
+.env
+.env.*
+.DS_Store
+Thumbs.db
+tmp/
+progress.md
